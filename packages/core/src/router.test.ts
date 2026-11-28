@@ -141,7 +141,7 @@ describe('router', () => {
     expect(claudeProvider.callClaude).toHaveBeenCalledWith(expect.any(String), 'claude-config', undefined)
     expect(codexProvider.callCodex).toHaveBeenCalledWith(expect.any(String), 'codex-config', undefined)
     expect(ollamaProvider.callOllama).toHaveBeenCalledWith(messages, 'ollama-config', undefined)
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'api-config', 'test-key', undefined)
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'api-config', 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined })
   })
 
   it('lets an explicit request model override every configured completion model', async () => {
@@ -165,7 +165,7 @@ describe('router', () => {
     expect(claudeProvider.callClaude).toHaveBeenCalledWith(expect.any(String), 'request-model', undefined)
     expect(codexProvider.callCodex).toHaveBeenCalledWith(expect.any(String), 'request-model', undefined)
     expect(ollamaProvider.callOllama).toHaveBeenCalledWith(messages, 'request-model', undefined)
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'request-model', 'test-key', undefined)
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'request-model', 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined })
   })
 
   it('keeps every current provider default when no configured model is provided', async () => {
@@ -183,7 +183,7 @@ describe('router', () => {
     expect(claudeProvider.callClaude).toHaveBeenCalledWith(expect.any(String), undefined, undefined)
     expect(codexProvider.callCodex).toHaveBeenCalledWith(expect.any(String), undefined, undefined)
     expect(ollamaProvider.callOllama).toHaveBeenCalledWith(messages, 'llama3', undefined)
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined)
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined })
   })
 
   it('uses a configured provider model when the request model is omitted', async () => {
@@ -262,7 +262,7 @@ describe('router', () => {
       messages, 'ollama-config', expect.any(Function), undefined
     )
     expect(apiKeyProvider.streamAnthropicApi).toHaveBeenCalledWith(
-      messages, 'api-config', 'test-key', expect.any(Function), undefined
+      messages, 'api-config', 'test-key', expect.any(Function), undefined, { maxTokens: undefined, promptCaching: undefined }
     )
   })
 
@@ -295,7 +295,7 @@ describe('router', () => {
       messages, 'request-model', expect.any(Function), undefined
     )
     expect(apiKeyProvider.streamAnthropicApi).toHaveBeenCalledWith(
-      messages, 'request-model', 'test-key', expect.any(Function), undefined
+      messages, 'request-model', 'test-key', expect.any(Function), undefined, { maxTokens: undefined, promptCaching: undefined }
     )
   })
 
@@ -365,5 +365,37 @@ describe('router', () => {
 
     // Single-provider chain: no fallback target exists, so the hook must never fire.
     expect(calls).toEqual([])
+  })
+
+  it('passes maxTokens and promptCaching to the Anthropic API provider', async () => {
+    vi.mocked(apiKeyProvider.callAnthropicApi).mockResolvedValueOnce(apiResponse('m'))
+    vi.mocked(apiKeyProvider.streamAnthropicApi).mockResolvedValueOnce(apiResponse('m'))
+    const router = createRouter({ chain: ['api-key'], apiKeys: { anthropic: 'test-key' }, maxTokens: 4000, promptCaching: false })
+
+    await router.complete({ messages })
+    await router.stream({ messages }, () => {})
+
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined, { maxTokens: 4000, promptCaching: false })
+    expect(apiKeyProvider.streamAnthropicApi).toHaveBeenCalledWith(
+      messages, undefined, 'test-key', expect.any(Function), undefined, { maxTokens: 4000, promptCaching: false }
+    )
+  })
+
+  it('counts cached input and reports the CLI cost on the claude provider', async () => {
+    const res = {
+      ...claudeResponse(),
+      total_cost_usd: 0.0123,
+      usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2000, cache_creation_input_tokens: 300 }
+    }
+    vi.mocked(claudeProvider.callClaude).mockResolvedValueOnce(res)
+    vi.mocked(claudeProvider.streamClaude).mockResolvedValueOnce(res)
+    const router = createRouter({ chain: ['claude'] })
+
+    for (const out of [await router.complete({ messages }), await router.stream({ messages }, () => {})]) {
+      expect(out.usage).toEqual({
+        promptTokens: 2310, completionTokens: 5, totalTokens: 2315,
+        cacheReadTokens: 2000, cacheWriteTokens: 300, costUsd: 0.0123
+      })
+    }
   })
 })

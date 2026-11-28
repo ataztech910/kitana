@@ -2,7 +2,7 @@ import { BaseLlm, LLMRegistry } from '@google/adk'
 import type { BaseLlmConnection, LlmRequest, LlmResponse } from '@google/adk'
 import type { Content, ContentUnion, FunctionCall, FunctionDeclaration, Part } from '@google/genai'
 import { createRouter } from '@kitana-sdk/core'
-import type { Message, ProviderName, RouterConfig } from '@kitana-sdk/core'
+import type { CompleteResponse, Message, ProviderName, RouterConfig } from '@kitana-sdk/core'
 
 const MODEL_PREFIX = 'kitana/'
 
@@ -105,13 +105,70 @@ function repairTruncated(text: string): string[] {
   return [1, 2, 3].map(missing => body + '}'.repeat(missing))
 }
 
+// Seen with claude -p: a tool call followed by tags from the model's own tool
+// format ("…]}}</parameter> </invoke>") or by a sentence, sometimes with a
+// brace missing as well. Read the JSON from its first brace, minding strings,
+// stop where it closes or where non-JSON begins, and close whatever is open.
+export function completeToolCall(text: string): string | undefined {
+  if (!TOOL_CALL_START.test(text)) return undefined
+  const from = text.indexOf('{')
+  const closers: string[] = []
+  let inString = false
+  let escaped = false
+  let lastSolid = from
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (c === '\\') escaped = true
+      else if (c === '"') { inString = false; lastSolid = i }
+      continue
+    }
+    if (c === '"') inString = true
+    else if (c === '{') closers.push('}')
+    else if (c === '[') closers.push(']')
+    else if (c === '}' || c === ']') {
+      if (closers[closers.length - 1] !== c) break
+      closers.pop()
+      lastSolid = i
+      if (!closers.length) return text.slice(from, i + 1)
+    } else if (c === '<' || c === '`') break
+    else if (!/\s/.test(c)) lastSolid = i
+  }
+  if (inString) return undefined // cut inside a string: not repairable
+  const body = text.slice(from, lastSolid + 1).replace(/,\s*$/, '')
+  const open: string[] = []
+  let str = false
+  let esc = false
+  for (const c of body) {
+    if (str) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue }
+    if (c === '"') str = true
+    else if (c === '{') open.push('}')
+    else if (c === '[') open.push(']')
+    else if (c === '}' || c === ']') open.pop()
+  }
+  return body + open.reverse().join('')
+}
+
 export function parseToolCall(text: string, allowedNames: ReadonlySet<string>): FunctionCall | undefined {
-  for (const candidate of [...jsonObjectCandidates(text), ...repairTruncated(text)]) {
+  const completed = completeToolCall(text)
+  for (const candidate of [...jsonObjectCandidates(text), ...repairTruncated(text), ...(completed ? [completed] : [])]) {
     const call = toFunctionCall(candidate, allowedNames)
     if (call) return call
   }
 
   return undefined
+}
+
+// Token counts for ADK (and anything above it, e.g. cost metering).
+function toUsageMetadata(usage: CompleteResponse['usage'] | undefined): LlmResponse['usageMetadata'] {
+  if (!usage) return undefined
+  return {
+    promptTokenCount: usage.promptTokens,
+    candidatesTokenCount: usage.completionTokens,
+    totalTokenCount: usage.totalTokens,
+    ...(usage.cacheReadTokens ? { cachedContentTokenCount: usage.cacheReadTokens } : {})
+  }
 }
 
 // Bridges router.stream()'s push-style onDelta callback into the pull-style
@@ -192,6 +249,10 @@ export interface KitanaLlmParams {
   apiKeys?: RouterConfig['apiKeys']
   /** Provider-specific models used when model is "auto". */
   models?: RouterConfig['models']
+  /** Upper limit on reply tokens for the API-key provider (default 8192). */
+  maxTokens?: RouterConfig['maxTokens']
+  /** Prompt caching on the API-key provider (default true). */
+  promptCaching?: RouterConfig['promptCaching']
 }
 
 /**
@@ -220,7 +281,9 @@ export class KitanaLlm extends BaseLlm {
     this.router = createRouter({
       chain: params.chain ?? ['claude', 'codex', 'ollama', 'api-key'],
       apiKeys: params.apiKeys,
-      models: params.models
+      models: params.models,
+      ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
+      ...(params.promptCaching !== undefined ? { promptCaching: params.promptCaching } : {})
     })
   }
 
@@ -276,6 +339,7 @@ export class KitanaLlm extends BaseLlm {
           },
           turnComplete: true,
           partial: false,
+          usageMetadata: toUsageMetadata(response.usage),
           customMetadata: { kitanaProvider: response.provider }
         }
       } catch (err) {
@@ -313,6 +377,7 @@ export class KitanaLlm extends BaseLlm {
           content: { role: 'model', parts: [{ text: response.content }] },
           partial: false,
           turnComplete: true,
+          usageMetadata: toUsageMetadata(response.usage),
           customMetadata: { kitanaProvider: response.provider }
         })
         channel.close()

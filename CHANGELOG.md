@@ -1,5 +1,38 @@
 # Changelog
 
+## @kitana-sdk/core 0.2.0, @kitana-sdk/adk 0.2.0
+
+### Fixed
+
+- **API-key replies are no longer cut off at 1024 tokens.** `max_tokens` was hardcoded to 1024 on the Anthropic
+  API-key path, so long structured replies (a report built from several blocks: ~1–1.4k tokens) were truncated in
+  production, where there is no Claude CLI. It is now `RouterConfig.maxTokens` / `KitanaLlm({ maxTokens })`,
+  default 8192. A reply that still hits the limit logs a warning.
+- **Token counts reach ADK.** `KitanaLlm` now sets `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`,
+  `totalTokenCount`, `cachedContentTokenCount`) on its responses, streaming and not, so callers can meter cost
+  without reaching into the router.
+- **The Claude CLI handler no longer undercounts.** It took only `usage.input_tokens` and dropped cached input and
+  the cost. `promptTokens` now counts all input (fresh + cache read + cache write), and `usage` carries
+  `cacheReadTokens`, `cacheWriteTokens` and the CLI's own `costUsd`. **Behaviour change:** `promptTokens` from the
+  `claude` provider is larger than before for the same call.
+- **Tool calls followed by stray text are parsed.** Seen with `claude -p`: `…]}}</parameter> </invoke>` (tags from
+  the model's own tool format) or a sentence after the JSON, sometimes with a closing brace missing too. The 0.1.11
+  repair appended braces after the tags and failed. `parseToolCall` now reads the JSON from its first brace, stops
+  where it closes or where non-JSON begins, and closes what is left open. Unterminated strings are still not
+  treated as calls.
+
+### Added
+
+- **Prompt caching on the Anthropic API-key path** (`RouterConfig.promptCaching` / `KitanaLlm({ promptCaching })`,
+  default true): the system prompt and the conversation up to the newest message are marked cacheable. An agent turn
+  makes several calls that resend the same prefix; cached input is billed at a tenth of fresh input.
+- `Usage` type (exported from core) with the optional cache and cost fields.
+
+### Changed
+
+- `@anthropic-ai/sdk` ^0.30.0 → ^0.102.0 in core (cache control and cache usage fields are typed there).
+- `callAnthropicApi` / `streamAnthropicApi` take an optional last `options` argument (`maxTokens`, `promptCaching`).
+
 ## @kitana-sdk/adk 0.1.11
 
 ### Fixed

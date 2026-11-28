@@ -1,5 +1,5 @@
-import { CompleteRequest, CompleteResponse, Message, ProviderName } from './types'
-import { callClaude, streamClaude } from './providers/claude'
+import { CompleteRequest, CompleteResponse, Message, ProviderName, Usage } from './types'
+import { callClaude, streamClaude, type ClaudeResponse } from './providers/claude'
 import { callCodex, streamCodex } from './providers/codex'
 import { callOllama, streamOllama } from './providers/ollama'
 import { callAnthropicApi, callOpenAiApi, streamAnthropicApi, streamOpenAiApi } from './providers/apiKey'
@@ -21,6 +21,13 @@ export interface RouterConfig {
    * An explicit request model always takes precedence.
    */
   models?: Partial<Record<ProviderName, string>>
+  /**
+   * Upper limit on reply tokens for the Anthropic API-key provider. Default
+   * 8192. (Was a fixed 1024: long structured replies were cut off.)
+   */
+  maxTokens?: number
+  /** Prompt caching on the Anthropic API-key provider. Default true. */
+  promptCaching?: boolean
   /**
    * Called when falling back to the next provider in the chain. Return a
    * string to prepend as extra context (e.g. a compressed Bible summary) to
@@ -44,6 +51,22 @@ function resolveModel(req: CompleteRequest, config: RouterConfig, provider: Prov
   return req.model && req.model !== 'auto' ? req.model : config.models?.[provider]
 }
 
+// The CLI reports cached input separately and its own cost; count all input,
+// as the API path does.
+function claudeUsage(res: ClaudeResponse): Usage {
+  const cacheRead = res.usage.cache_read_input_tokens ?? 0
+  const cacheWrite = res.usage.cache_creation_input_tokens ?? 0
+  const promptTokens = res.usage.input_tokens + cacheRead + cacheWrite
+  return {
+    promptTokens,
+    completionTokens: res.usage.output_tokens,
+    totalTokens: promptTokens + res.usage.output_tokens,
+    cacheReadTokens: cacheRead,
+    cacheWriteTokens: cacheWrite,
+    ...(typeof res.total_cost_usd === 'number' ? { costUsd: res.total_cost_usd } : {})
+  }
+}
+
 const claudeHandler: ProviderHandler = async (req, config, systemPrompt) => {
   const model = resolveModel(req, config, 'claude')
   const claudeRes = await callClaude(buildPrompt(req.messages), model, systemPrompt)
@@ -55,11 +78,7 @@ const claudeHandler: ProviderHandler = async (req, config, systemPrompt) => {
     content: claudeRes.result,
     model: usedModel,
     provider: 'claude',
-    usage: {
-      promptTokens: claudeRes.usage.input_tokens,
-      completionTokens: claudeRes.usage.output_tokens,
-      totalTokens: claudeRes.usage.input_tokens + claudeRes.usage.output_tokens
-    }
+    usage: claudeUsage(claudeRes)
   }
 }
 
@@ -95,13 +114,15 @@ const codexHandler: ProviderHandler = async (req, config, systemPrompt) => {
   }
 }
 
+const anthropicOptions = (config: RouterConfig) => ({ maxTokens: config.maxTokens, promptCaching: config.promptCaching })
+
 const apiKeyHandler: ProviderHandler = async (req, config, systemPrompt) => {
   const anthropicKey = config.apiKeys?.anthropic ?? process.env.ANTHROPIC_API_KEY
   const openaiKey = config.apiKeys?.openai ?? process.env.OPENAI_API_KEY
   const model = resolveModel(req, config, 'api-key')
 
   if (anthropicKey) {
-    const res = await callAnthropicApi(req.messages, model, anthropicKey, systemPrompt)
+    const res = await callAnthropicApi(req.messages, model, anthropicKey, systemPrompt, anthropicOptions(config))
     return { content: res.content, model: res.model, provider: 'api-key', usage: res.usage }
   }
 
@@ -138,11 +159,7 @@ const claudeStreamHandler: StreamProviderHandler = async (req, config, systemPro
     content: claudeRes.result,
     model: usedModel,
     provider: 'claude',
-    usage: {
-      promptTokens: claudeRes.usage.input_tokens,
-      completionTokens: claudeRes.usage.output_tokens,
-      totalTokens: claudeRes.usage.input_tokens + claudeRes.usage.output_tokens
-    }
+    usage: claudeUsage(claudeRes)
   }
 }
 
@@ -189,7 +206,7 @@ const apiKeyStreamHandler: StreamProviderHandler = async (req, config, systemPro
   const model = resolveModel(req, config, 'api-key')
 
   if (anthropicKey) {
-    const res = await streamAnthropicApi(req.messages, model, anthropicKey, onDelta, systemPrompt)
+    const res = await streamAnthropicApi(req.messages, model, anthropicKey, onDelta, systemPrompt, anthropicOptions(config))
     return { content: res.content, model: res.model, provider: 'api-key', usage: res.usage }
   }
 

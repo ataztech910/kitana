@@ -15,11 +15,20 @@ export interface CompleteResponse {
   content: string
   model: string
   provider: ProviderName
-  usage: {
-    promptTokens: number
-    completionTokens: number
-    totalTokens: number
-  }
+  usage: Usage
+}
+
+export interface Usage {
+  /** All input tokens of the call, including those read from or written to the prompt cache. */
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  /** Input tokens served from the prompt cache (part of promptTokens). */
+  cacheReadTokens?: number
+  /** Input tokens written to the prompt cache (part of promptTokens). */
+  cacheWriteTokens?: number
+  /** Cost reported by the provider itself (the Claude CLI does), in USD. */
+  costUsd?: number
 }
 
 export interface ClaudeDetectResult {
