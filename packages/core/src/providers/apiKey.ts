@@ -1,50 +1,88 @@
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
-import { Message } from '../types'
+import { Message, Usage } from '../types'
 
 export interface ApiKeyResponse {
   content: string
   model: string
-  usage: { promptTokens: number; completionTokens: number; totalTokens: number }
+  usage: Usage
+}
+
+export interface AnthropicOptions {
+  /** Upper limit on reply tokens. Default 8192. */
+  maxTokens?: number
+  /**
+   * Mark the system prompt and the conversation so far as cacheable. An agent
+   * turn makes several calls that resend the same prefix; cached input costs a
+   * tenth of fresh input. Default true.
+   */
+  promptCaching?: boolean
+}
+
+export const DEFAULT_MAX_TOKENS = 8192
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6'
+
+function anthropicParams(
+  messages: Message[],
+  model: string | undefined,
+  systemPrompt: string | undefined,
+  options: AnthropicOptions
+): Anthropic.MessageCreateParamsNonStreaming {
+  const caching = options.promptCaching !== false
+  const cache = caching ? { cache_control: { type: 'ephemeral' as const } } : {}
+  const turns = messages.map(m => ({
+    role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,
+    content: m.content
+  }))
+  const last = turns.length - 1
+  return {
+    model: model && model !== 'auto' ? model : DEFAULT_ANTHROPIC_MODEL,
+    max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
+    ...(systemPrompt ? { system: caching ? [{ type: 'text' as const, text: systemPrompt, ...cache }] : systemPrompt } : {}),
+    // The breakpoint on the newest message caches everything before it too.
+    messages: turns.map((t, i) => (i === last && caching
+      ? { role: t.role, content: [{ type: 'text' as const, text: t.content, ...cache }] }
+      : t))
+  }
+}
+
+export function anthropicUsage(u: Anthropic.Usage): Usage {
+  const cacheRead = u.cache_read_input_tokens ?? 0
+  const cacheWrite = u.cache_creation_input_tokens ?? 0
+  const promptTokens = u.input_tokens + cacheRead + cacheWrite
+  return {
+    promptTokens,
+    completionTokens: u.output_tokens,
+    totalTokens: promptTokens + u.output_tokens,
+    cacheReadTokens: cacheRead,
+    cacheWriteTokens: cacheWrite
+  }
+}
+
+function textOf(message: Anthropic.Message): string {
+  if (message.stop_reason === 'max_tokens') {
+    console.warn(`[kitana] reply cut off at max_tokens (${message.usage.output_tokens} tokens); raise RouterConfig.maxTokens`)
+  }
+  return message.content
+    .filter(block => block.type === 'text')
+    .map(block => (block as { text: string }).text)
+    .join('')
 }
 
 export async function callAnthropicApi(
   messages: Message[],
   model: string | undefined,
   apiKey: string | undefined,
-  systemPrompt?: string
+  systemPrompt?: string,
+  options: AnthropicOptions = {}
 ): Promise<ApiKeyResponse> {
   if (!apiKey) {
     throw new Error('No Anthropic API key configured (router config apiKeys.anthropic / ANTHROPIC_API_KEY)')
   }
 
   const client = new Anthropic({ apiKey })
-  const resolvedModel = model && model !== 'auto' ? model : 'claude-sonnet-4-6'
-
-  const response = await client.messages.create({
-    model: resolvedModel,
-    max_tokens: 1024,
-    ...(systemPrompt ? { system: systemPrompt } : {}),
-    messages: messages.map(m => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content
-    }))
-  })
-
-  const content = response.content
-    .filter(block => block.type === 'text')
-    .map(block => (block as { text: string }).text)
-    .join('')
-
-  return {
-    content,
-    model: response.model,
-    usage: {
-      promptTokens: response.usage.input_tokens,
-      completionTokens: response.usage.output_tokens,
-      totalTokens: response.usage.input_tokens + response.usage.output_tokens
-    }
-  }
+  const response = await client.messages.create(anthropicParams(messages, model, systemPrompt, options))
+  return { content: textOf(response), model: response.model, usage: anthropicUsage(response.usage) }
 }
 
 export async function streamAnthropicApi(
@@ -52,43 +90,18 @@ export async function streamAnthropicApi(
   model: string | undefined,
   apiKey: string | undefined,
   onDelta: (text: string) => void,
-  systemPrompt?: string
+  systemPrompt?: string,
+  options: AnthropicOptions = {}
 ): Promise<ApiKeyResponse> {
   if (!apiKey) {
     throw new Error('No Anthropic API key configured (router config apiKeys.anthropic / ANTHROPIC_API_KEY)')
   }
 
   const client = new Anthropic({ apiKey })
-  const resolvedModel = model && model !== 'auto' ? model : 'claude-sonnet-4-6'
-
-  const stream = client.messages.stream({
-    model: resolvedModel,
-    max_tokens: 1024,
-    ...(systemPrompt ? { system: systemPrompt } : {}),
-    messages: messages.map(m => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content
-    }))
-  })
-
+  const stream = client.messages.stream(anthropicParams(messages, model, systemPrompt, options))
   stream.on('text', onDelta)
-
   const message = await stream.finalMessage()
-
-  const content = message.content
-    .filter(block => block.type === 'text')
-    .map(block => (block as { text: string }).text)
-    .join('')
-
-  return {
-    content,
-    model: message.model,
-    usage: {
-      promptTokens: message.usage.input_tokens,
-      completionTokens: message.usage.output_tokens,
-      totalTokens: message.usage.input_tokens + message.usage.output_tokens
-    }
-  }
+  return { content: textOf(message), model: message.model, usage: anthropicUsage(message.usage) }
 }
 
 export async function callOpenAiApi(

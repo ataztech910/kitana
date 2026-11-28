@@ -1,6 +1,6 @@
 {
   "name": "@kitana-sdk/core",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Router, provider detection, and failover for AI CLI subscriptions (Claude, Codex, Ollama) — no API keys required.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -31,7 +31,7 @@
     "prepublishOnly": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.30.0",
+    "@anthropic-ai/sdk": "^0.102.0",
     "openai": "^4.68.0"
   },
   "devDependencies": {

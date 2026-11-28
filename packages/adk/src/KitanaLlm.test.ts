@@ -105,6 +105,20 @@ describe('parseToolCall repairs truncated tool calls', () => {
     expect(parseToolCall('```json\n{"tool_call":{"name":"latency_agent","args":{}\n```', allowed)).toEqual({ name: 'latency_agent', args: {} })
   })
 
+  it('accepts a call followed by stray tags or prose, with or without a missing brace', () => {
+    const args = { items: [{ id: 'a', why: 'braces } and ] inside "quotes" stay text' }, { id: 'b', list: [1, 2] }] }
+    const call = JSON.stringify({ tool_call: { name: 'latency_agent', args } })
+    const expected = { name: 'latency_agent', args }
+    // claude -p closing a call with tags from its own tool format
+    expect(parseToolCall(call + '</parameter> </invoke>', allowed)).toEqual(expected)
+    // …and with the last brace dropped as well
+    expect(parseToolCall(call.slice(0, -1) + '</parameter>\n</invoke>', allowed)).toEqual(expected)
+    // a sentence after the call
+    expect(parseToolCall(call + '\n\nI recorded the analysis.', allowed)).toEqual(expected)
+    // cut off after a complete array element
+    expect(parseToolCall(call.slice(0, call.indexOf(',{"id":"b"')), allowed)).toEqual({ name: 'latency_agent', args: { items: [args.items[0]] } })
+  })
+
   it('does not invent calls from ordinary text or unknown tools', () => {
     expect(parseToolCall('Diagnosis: chargePayment regressed in v2 {see trace}', allowed)).toBeUndefined()
     expect(parseToolCall('{"tool_call":{"name":"rm_rf","args":{}}', allowed)).toBeUndefined()
@@ -137,6 +151,13 @@ describe('KitanaLlm', () => {
     })
   })
 
+  it('forwards maxTokens and promptCaching to the core router', () => {
+    new KitanaLlm({ model: 'auto', chain: ['api-key'], maxTokens: 6000, promptCaching: false })
+    expect(vi.mocked(createRouter)).toHaveBeenLastCalledWith({
+      chain: ['api-key'], apiKeys: undefined, models: undefined, maxTokens: 6000, promptCaching: false
+    })
+  })
+
   it('sends the system instruction through the dedicated systemPrompt field', async () => {
     completeMock.mockResolvedValueOnce(fakeResponse('ok'))
     const llm = new KitanaLlm({ model: 'auto' })
@@ -158,6 +179,7 @@ describe('KitanaLlm', () => {
         content: { role: 'model', parts: [{ text: 'ok' }] },
         turnComplete: true,
         partial: false,
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
         customMetadata: { kitanaProvider: 'claude' }
       }
     ])
@@ -296,6 +318,22 @@ describe('KitanaLlm', () => {
     expect(results[0]?.content?.parts).toEqual([{ text }])
   })
 
+  it('passes token counts to ADK as usageMetadata, including cached input', async () => {
+    completeMock.mockResolvedValueOnce({
+      ...fakeResponse('Hello'),
+      provider: 'api-key',
+      usage: { promptTokens: 3540, completionTokens: 7, totalTokens: 3547, cacheReadTokens: 3000, cacheWriteTokens: 500 }
+    })
+    const llm = new KitanaLlm({ model: 'auto' })
+
+    const results = []
+    for await (const chunk of llm.generateContentAsync(fakeRequest())) results.push(chunk)
+
+    expect(results[0]?.usageMetadata).toEqual({
+      promptTokenCount: 3540, candidatesTokenCount: 7, totalTokenCount: 3547, cachedContentTokenCount: 3000
+    })
+  })
+
   it('rejects connect() — live/bidi is not supported', async () => {
     const llm = new KitanaLlm({ model: 'auto' })
     await expect(llm.connect(fakeRequest())).rejects.toThrow(/does not support live/)
@@ -344,6 +382,7 @@ describe('KitanaLlm', () => {
         content: { role: 'model', parts: [{ text: 'Hello' }] },
         partial: false,
         turnComplete: true,
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
         customMetadata: { kitanaProvider: 'claude' }
       }
     ])
