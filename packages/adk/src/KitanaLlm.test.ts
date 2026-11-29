@@ -119,6 +119,21 @@ describe('parseToolCall repairs truncated tool calls', () => {
     expect(parseToolCall(call.slice(0, call.indexOf(',{"id":"b"')), allowed)).toEqual({ name: 'latency_agent', args: { items: [args.items[0]] } })
   })
 
+  it('accepts the native XML tool format (seen on the Anthropic API key path)', () => {
+    const tools = new Set(['get_event_outcomes', 'add_blocks'])
+    // as observed: the same call twice, no JSON at all
+    const observed = '<invoke name="get_event_outcomes">\n<parameter name="event_title">Fed rate cut by...?</parameter>\n</invoke>\n\n\n\n' +
+      '<invoke name="get_event_outcomes">\n<parameter name="event_title">Fed rate cut by...?</parameter>\n</invoke>'
+    expect(parseToolCall(observed, tools)).toEqual({ name: 'get_event_outcomes', args: { event_title: 'Fed rate cut by...?' } })
+    // wrapped, with JSON and number parameters, and an unclosed invoke at the end
+    const wrapped = '<function_calls>\n<invoke name="add_blocks">\n<parameter name="blocks">[{"type":"note","params":{"text":"a < b"}}]</parameter>\n' +
+      '<parameter name="limit">3</parameter>\n<parameter name="after">b_1</parameter>\n'
+    expect(parseToolCall(wrapped, tools)).toEqual({ name: 'add_blocks', args: { blocks: [{ type: 'note', params: { text: 'a < b' } }], limit: 3, after: 'b_1' } })
+    // unknown tools are skipped, the first allowed one is taken
+    expect(parseToolCall('<invoke name="rm_rf"></invoke><invoke name="add_blocks"><parameter name="x">y</parameter></invoke>', tools)).toEqual({ name: 'add_blocks', args: { x: 'y' } })
+    expect(parseToolCall('<invoke name="rm_rf"><parameter name="path">/</parameter></invoke>', tools)).toBeUndefined()
+  })
+
   it('does not invent calls from ordinary text or unknown tools', () => {
     expect(parseToolCall('Diagnosis: chargePayment regressed in v2 {see trace}', allowed)).toBeUndefined()
     expect(parseToolCall('{"tool_call":{"name":"rm_rf","args":{}}', allowed)).toBeUndefined()
