@@ -17,7 +17,22 @@ export interface AnthropicOptions {
    * tenth of fresh input. Default true.
    */
   promptCaching?: boolean
+  /**
+   * How much the model thinks (`output_config.effort`). Unset: the model's
+   * default (`high` on Claude Sonnet 5.5). Lower is faster and cheaper.
+   */
+  effort?: AnthropicEffort
+  /**
+   * `adaptive`: the model decides when and how long to think (the default on
+   * current models). `between_tools`: no extended thinking (Claude Sonnet 5.5
+   * only; effort `high` or below; other models reject it). Unset: the model's
+   * default.
+   */
+  thinking?: AnthropicThinking
 }
+
+export type AnthropicEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type AnthropicThinking = 'adaptive' | 'between_tools'
 
 export const DEFAULT_MAX_TOKENS = 8192
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6'
@@ -38,6 +53,9 @@ function anthropicParams(
   return {
     model: model && model !== 'auto' ? model : DEFAULT_ANTHROPIC_MODEL,
     max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
+    ...(options.effort ? { output_config: { effort: options.effort } } : {}),
+    // The SDK's types do not list between_tools yet; the API accepts it.
+    ...(options.thinking ? { thinking: { type: options.thinking } as unknown as Anthropic.ThinkingConfigParam } : {}),
     ...(systemPrompt ? { system: caching ? [{ type: 'text' as const, text: systemPrompt, ...cache }] : systemPrompt } : {}),
     // The breakpoint on the newest message caches everything before it too.
     messages: turns.map((t, i) => (i === last && caching

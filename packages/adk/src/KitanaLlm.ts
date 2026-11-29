@@ -287,6 +287,10 @@ export interface KitanaLlmParams {
   maxTokens?: RouterConfig['maxTokens']
   /** Prompt caching on the API-key provider (default true). */
   promptCaching?: RouterConfig['promptCaching']
+  /** Thinking depth on the API-key provider (`output_config.effort`; default: the model's). */
+  effort?: RouterConfig['effort']
+  /** Thinking mode on the API-key provider: `adaptive` or `between_tools` (off; Claude Sonnet 5.5 only). */
+  thinking?: RouterConfig['thinking']
 }
 
 /**
@@ -317,7 +321,9 @@ export class KitanaLlm extends BaseLlm {
       apiKeys: params.apiKeys,
       models: params.models,
       ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
-      ...(params.promptCaching !== undefined ? { promptCaching: params.promptCaching } : {})
+      ...(params.promptCaching !== undefined ? { promptCaching: params.promptCaching } : {}),
+      ...(params.effort !== undefined ? { effort: params.effort } : {}),
+      ...(params.thinking !== undefined ? { thinking: params.thinking } : {})
     })
   }
 
