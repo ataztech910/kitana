@@ -62,6 +62,24 @@ describe('Anthropic API provider', () => {
     expect(JSON.stringify(params.messages)).not.toContain('cache_control')
   })
 
+  it('leaves thinking and effort to the model unless set', async () => {
+    create.mockResolvedValueOnce(reply())
+    await callAnthropicApi(messages, undefined, 'key')
+    const params = create.mock.calls[0][0]
+    expect(params).not.toHaveProperty('thinking')
+    expect(params).not.toHaveProperty('output_config')
+  })
+
+  it('sends effort and thinking when set', async () => {
+    create.mockResolvedValueOnce(reply())
+    await callAnthropicApi(messages, 'claude-sonnet-5-5', 'key', undefined, { effort: 'low', thinking: 'between_tools' })
+    expect(create.mock.calls[0][0]).toMatchObject({ output_config: { effort: 'low' }, thinking: { type: 'between_tools' } })
+    create.mockResolvedValueOnce(reply())
+    await callAnthropicApi(messages, 'claude-sonnet-5-5', 'key', undefined, { thinking: 'adaptive' })
+    expect(create.mock.calls[1][0].thinking).toEqual({ type: 'adaptive' })
+    expect(create.mock.calls[1][0]).not.toHaveProperty('output_config')
+  })
+
   it('counts cached input in promptTokens and reports it separately', async () => {
     create.mockResolvedValueOnce(reply())
     const res = await callAnthropicApi(messages, undefined, 'key')

@@ -141,7 +141,7 @@ describe('router', () => {
     expect(claudeProvider.callClaude).toHaveBeenCalledWith(expect.any(String), 'claude-config', undefined)
     expect(codexProvider.callCodex).toHaveBeenCalledWith(expect.any(String), 'codex-config', undefined)
     expect(ollamaProvider.callOllama).toHaveBeenCalledWith(messages, 'ollama-config', undefined)
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'api-config', 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined })
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'api-config', 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined, effort: undefined, thinking: undefined })
   })
 
   it('lets an explicit request model override every configured completion model', async () => {
@@ -165,7 +165,7 @@ describe('router', () => {
     expect(claudeProvider.callClaude).toHaveBeenCalledWith(expect.any(String), 'request-model', undefined)
     expect(codexProvider.callCodex).toHaveBeenCalledWith(expect.any(String), 'request-model', undefined)
     expect(ollamaProvider.callOllama).toHaveBeenCalledWith(messages, 'request-model', undefined)
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'request-model', 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined })
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, 'request-model', 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined, effort: undefined, thinking: undefined })
   })
 
   it('keeps every current provider default when no configured model is provided', async () => {
@@ -183,7 +183,7 @@ describe('router', () => {
     expect(claudeProvider.callClaude).toHaveBeenCalledWith(expect.any(String), undefined, undefined)
     expect(codexProvider.callCodex).toHaveBeenCalledWith(expect.any(String), undefined, undefined)
     expect(ollamaProvider.callOllama).toHaveBeenCalledWith(messages, 'llama3', undefined)
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined })
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined, { maxTokens: undefined, promptCaching: undefined, effort: undefined, thinking: undefined })
   })
 
   it('uses a configured provider model when the request model is omitted', async () => {
@@ -262,7 +262,7 @@ describe('router', () => {
       messages, 'ollama-config', expect.any(Function), undefined
     )
     expect(apiKeyProvider.streamAnthropicApi).toHaveBeenCalledWith(
-      messages, 'api-config', 'test-key', expect.any(Function), undefined, { maxTokens: undefined, promptCaching: undefined }
+      messages, 'api-config', 'test-key', expect.any(Function), undefined, { maxTokens: undefined, promptCaching: undefined, effort: undefined, thinking: undefined }
     )
   })
 
@@ -295,7 +295,7 @@ describe('router', () => {
       messages, 'request-model', expect.any(Function), undefined
     )
     expect(apiKeyProvider.streamAnthropicApi).toHaveBeenCalledWith(
-      messages, 'request-model', 'test-key', expect.any(Function), undefined, { maxTokens: undefined, promptCaching: undefined }
+      messages, 'request-model', 'test-key', expect.any(Function), undefined, { maxTokens: undefined, promptCaching: undefined, effort: undefined, thinking: undefined }
     )
   })
 
@@ -370,14 +370,14 @@ describe('router', () => {
   it('passes maxTokens and promptCaching to the Anthropic API provider', async () => {
     vi.mocked(apiKeyProvider.callAnthropicApi).mockResolvedValueOnce(apiResponse('m'))
     vi.mocked(apiKeyProvider.streamAnthropicApi).mockResolvedValueOnce(apiResponse('m'))
-    const router = createRouter({ chain: ['api-key'], apiKeys: { anthropic: 'test-key' }, maxTokens: 4000, promptCaching: false })
+    const router = createRouter({ chain: ['api-key'], apiKeys: { anthropic: 'test-key' }, maxTokens: 4000, promptCaching: false, effort: 'low', thinking: 'between_tools' })
 
     await router.complete({ messages })
     await router.stream({ messages }, () => {})
 
-    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined, { maxTokens: 4000, promptCaching: false })
+    expect(apiKeyProvider.callAnthropicApi).toHaveBeenCalledWith(messages, undefined, 'test-key', undefined, { maxTokens: 4000, promptCaching: false, effort: 'low', thinking: 'between_tools' })
     expect(apiKeyProvider.streamAnthropicApi).toHaveBeenCalledWith(
-      messages, undefined, 'test-key', expect.any(Function), undefined, { maxTokens: 4000, promptCaching: false }
+      messages, undefined, 'test-key', expect.any(Function), undefined, { maxTokens: 4000, promptCaching: false, effort: 'low', thinking: 'between_tools' }
     )
   })
 

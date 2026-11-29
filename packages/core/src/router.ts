@@ -2,7 +2,7 @@ import { CompleteRequest, CompleteResponse, Message, ProviderName, Usage } from 
 import { callClaude, streamClaude, type ClaudeResponse } from './providers/claude'
 import { callCodex, streamCodex } from './providers/codex'
 import { callOllama, streamOllama } from './providers/ollama'
-import { callAnthropicApi, callOpenAiApi, streamAnthropicApi, streamOpenAiApi } from './providers/apiKey'
+import { callAnthropicApi, callOpenAiApi, streamAnthropicApi, streamOpenAiApi, type AnthropicEffort, type AnthropicThinking } from './providers/apiKey'
 
 export interface ProviderSwitchInfo {
   from: ProviderName
@@ -28,6 +28,10 @@ export interface RouterConfig {
   maxTokens?: number
   /** Prompt caching on the Anthropic API-key provider. Default true. */
   promptCaching?: boolean
+  /** Thinking depth on the Anthropic API-key provider (`output_config.effort`). Default: the model's. */
+  effort?: AnthropicEffort
+  /** Thinking mode on the Anthropic API-key provider: `adaptive` or `between_tools` (off). Default: the model's. */
+  thinking?: AnthropicThinking
   /**
    * Called when falling back to the next provider in the chain. Return a
    * string to prepend as extra context (e.g. a compressed Bible summary) to
@@ -114,7 +118,7 @@ const codexHandler: ProviderHandler = async (req, config, systemPrompt) => {
   }
 }
 
-const anthropicOptions = (config: RouterConfig) => ({ maxTokens: config.maxTokens, promptCaching: config.promptCaching })
+const anthropicOptions = (config: RouterConfig) => ({ maxTokens: config.maxTokens, promptCaching: config.promptCaching, effort: config.effort, thinking: config.thinking })
 
 const apiKeyHandler: ProviderHandler = async (req, config, systemPrompt) => {
   const anthropicKey = config.apiKeys?.anthropic ?? process.env.ANTHROPIC_API_KEY

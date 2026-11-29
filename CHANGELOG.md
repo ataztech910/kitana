@@ -1,5 +1,18 @@
 # Changelog
 
+## @kitana-sdk/core 0.3.0, @kitana-sdk/adk 0.3.0
+
+### Added
+
+- **Thinking depth and mode on the Anthropic API-key path.** `RouterConfig.effort` / `KitanaLlm({ effort })` sends
+  `output_config.effort` (`low` … `max`); `RouterConfig.thinking` / `KitanaLlm({ thinking })` sends `thinking.type`:
+  `adaptive`, or `between_tools` (no extended thinking; Claude Sonnet 5.5 only, effort `high` or below). Both are
+  left to the model when unset, so existing callers see no change. Measured on a tool-using report agent with
+  Claude Sonnet 5.5: adaptive at `low` effort was faster (new report 16 s instead of 24 s, edits 4 s instead of 10 s)
+  and cheaper (about 2.5x) with no loss on its eval; `between_tools` lost accuracy.
+- **`parseToolCall` is exported** from `@kitana-sdk/adk`, so callers can tell whether a reply is a call Kitana will
+  run (e.g. to ask the model again before a malformed call reaches anyone).
+
 ## @kitana-sdk/adk 0.2.1
 
 ### Fixed
