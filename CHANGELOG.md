@@ -1,5 +1,15 @@
 # Changelog
 
+## @kitana-sdk/adk 0.2.1
+
+### Fixed
+
+- **Tool calls in Claude's native XML format are parsed.** On the Anthropic API-key path a model sometimes answers
+  with `<invoke name="…"><parameter name="…">…</parameter></invoke>` (optionally inside `<function_calls>`) instead
+  of the requested `{"tool_call":…}` JSON. The call was not run and the markup reached the caller as the reply.
+  `parseToolCall` now falls back to that form: the first invoke of an allowed tool, parameter values parsed as JSON
+  when they are JSON, otherwise kept as text. Unknown tools are still ignored.
+
 ## @kitana-sdk/core 0.2.0, @kitana-sdk/adk 0.2.0
 
 ### Fixed

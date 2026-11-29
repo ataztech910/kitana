@@ -150,6 +150,40 @@ export function completeToolCall(text: string): string | undefined {
   return body + open.reverse().join('')
 }
 
+// A parameter value in the XML form: JSON when it is JSON (numbers, arrays,
+// objects, booleans), otherwise the text itself.
+function xmlParameterValue(raw: string): unknown {
+  const value = raw.trim()
+  if (/^(?:[[{"]|-?\d|true$|false$|null$)/.test(value)) {
+    try {
+      return JSON.parse(value)
+    } catch {
+      // not JSON after all: keep the text
+    }
+  }
+  return value
+}
+
+// Claude models sometimes answer in their native tool format instead of the
+// JSON one they were asked for (seen with the Anthropic API key path):
+//   <invoke name="get_event_outcomes">
+//   <parameter name="event_title">Fed rate cut by…?</parameter>
+//   </invoke>
+// optionally inside <function_calls>. The first invoke of an allowed tool wins.
+export function xmlToolCall(text: string, allowedNames: ReadonlySet<string>): FunctionCall | undefined {
+  const invoke = /<invoke\s+name="([^"]+)"\s*>([\s\S]*?)(?:<\/invoke>|$)/g
+  for (const match of text.matchAll(invoke)) {
+    const name = match[1]
+    if (!allowedNames.has(name)) continue
+    const args: Record<string, unknown> = {}
+    for (const parameter of match[2].matchAll(/<parameter\s+name="([^"]+)"\s*>([\s\S]*?)<\/parameter>/g)) {
+      args[parameter[1]] = xmlParameterValue(parameter[2])
+    }
+    return { name, args }
+  }
+  return undefined
+}
+
 export function parseToolCall(text: string, allowedNames: ReadonlySet<string>): FunctionCall | undefined {
   const completed = completeToolCall(text)
   for (const candidate of [...jsonObjectCandidates(text), ...repairTruncated(text), ...(completed ? [completed] : [])]) {
@@ -157,7 +191,7 @@ export function parseToolCall(text: string, allowedNames: ReadonlySet<string>): 
     if (call) return call
   }
 
-  return undefined
+  return xmlToolCall(text, allowedNames)
 }
 
 // Token counts for ADK (and anything above it, e.g. cost metering).
